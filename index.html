@@ -1688,10 +1688,12 @@ function buildOpenMask(when, withClock) {
 /* 2026-12-25 (user, mode-3 redesign): transit category for Transit-Preferred.
    Students & Staff choose 全部 (bus + light bus) or 只限校巴 (shuttle,
    meet-class and night/holiday services — every route except the paid light
-   bus); Residents & Visitors have no selector and get the paid light bus only
-   (their feasibility mask already excludes the shuttles).  The filter is
-   applied to the open mask, so kShortest, astarTransit and the promotion test
-   all see the same network. */
+   bus); Residents & Visitors get a single-option selector showing 只限收費小巴
+   (transit: light bus only) — their feasibility mask already excludes the
+   shuttles.  2026-12-26 (user): R&V now show that selector with one option
+   ("transit: light bus only") so the category is visible like S&S.  The filter
+   is applied to the open mask, so kShortest, astarTransit and the promotion
+   test all see the same network. */
 const LB_ROUTE_IDS = new Set(['PSLB-UP', 'PSLB-DOWN']);
 function tpCatOf(grp) {
   if (grp === 1) return 'light_bus';
@@ -4653,12 +4655,16 @@ function syncProfileUI() {
   $('grpSel').value = String(state.group);
   $('modeSel').value = String(state.mode);
   $('grpSel').disabled = state.mode >= 4;   /* wheelchair modes take no transit */
-  /* 2026-12-25: the transit-category selector exists only for Students & Staff
-     in Transit-Preferred; Residents & Visitors have no selector (light bus only) */
-  const showCat = state.mode === 3 && state.group === 0;
+  /* 2026-12-25: the transit-category selector exists only in Transit-Preferred.
+     2026-12-26 (user): Students & Staff choose all / bus only (2 options);
+     Residents & Visitors see a single-option selector "transit: light bus only"
+     (value 2) that names their fixed category. */
+  const showCat = state.mode === 3;
+  const rvCat = state.group === 1;
+  fillTpCatSel(state.group);
   $('tpCatSel').style.display = showCat ? '' : 'none';
   $('tpCatSel').disabled = !showCat;
-  $('tpCatSel').value = String(state.tpCat);
+  $('tpCatSel').value = rvCat ? '2' : String(state.tpCat);
   const G_ = META.groups[state.group], M_ = META.modes[state.mode];
   $('groupNote').textContent = G_.note_zh + ' · ' + G_.note_en +
     (state.mode >= 4 ? '（輪椅模式不乘車，群組不影響結果 group has no effect in wheelchair modes）' : '');
@@ -4669,9 +4675,6 @@ function buildProfiles() {
     '<option value="' + i + '">' + esc(g.label) + '</option>').join('');
   $('modeSel').innerHTML = META.modes.map((m, i) =>
     '<option value="' + i + '">' + esc(m.label) + '</option>').join('');
-  $('tpCatSel').innerHTML =
-    '<option value="0">公共交通：全部（校巴＋收費小巴）· transit: all (bus + light bus)</option>' +
-    '<option value="1">公共交通：只限校巴（穿梭／轉堂／夜間及假日）· transit: bus only (shuttle, meet-class, night &amp; holiday)</option>';
   $('grpSel').addEventListener('change', () => {
     state.group = Number($('grpSel').value);
     syncProfileUI();
@@ -4683,11 +4686,26 @@ function buildProfiles() {
     runRoute();
   });
   $('tpCatSel').addEventListener('change', () => {
+    /* R&V has a single option (light bus only): nothing to change */
+    if (state.group === 1) { syncProfileUI(); return; }
     state.tpCat = Number($('tpCatSel').value) ? 1 : 0;
     syncProfileUI();
     runRoute();
   });
   syncProfileUI();
+}
+/* 2026-12-26 (user): option list of #tpCatSel per group — S&S two options,
+   R&V one option "transit: light bus only".  Rebuilt only when the group
+   changes so the open dropdown is not disturbed. */
+function fillTpCatSel(grp) {
+  const el = $('tpCatSel');
+  const key = String(grp);
+  if (el.dataset.grp === key) return;
+  el.dataset.grp = key;
+  el.innerHTML = grp === 1
+    ? '<option value="2">公共交通：只限收費小巴 · transit: light bus only</option>'
+    : '<option value="0">公共交通：全部（校巴＋收費小巴）· transit: all (bus + light bus)</option>' +
+      '<option value="1">公共交通：只限校巴（穿梭／轉堂／夜間及假日）· transit: bus only (shuttle, meet-class, night &amp; holiday)</option>';
 }
 /* ------------------------------------------------------------- query clock
    three fields: (i) day kind teaching / non-teaching, (ii) weekday - Mon-Sat
@@ -4874,8 +4892,13 @@ window.PLANNER = {
   setMode(m) { state.mode = Number(m); syncProfileUI(); runRoute(); },
   /* 2026-12-25: transit category for Students & Staff in mode 3 —
      0 all (bus + light bus), 1 bus only (shuttle, meet-class, night/holiday).
-     Residents & Visitors always get the light bus only (no selector). */
-  setTpCat(c) { state.tpCat = Number(c) ? 1 : 0; syncProfileUI(); runRoute(); },
+     2026-12-26 (user): Residents & Visitors show a single-option selector
+     "transit: light bus only" (value 2); setTpCat leaves their category fixed. */
+  setTpCat(c) {
+    if (state.group !== 1) state.tpCat = Number(c) === 1 ? 1 : 0;
+    syncProfileUI();
+    runRoute();
+  },
   setWhen(kind, dow, hhmm) {
     /* kind: 'teaching' | 'non_teaching'; dow 0 (Sun) .. 6 (Sat);
        hhmm: 'HH:MM' or minutes since midnight */
@@ -4899,7 +4922,7 @@ window.PLANNER = {
     if (!r.paths) return {paths: [], reasons: r.reasons || [], warnings: state.warnings || []};
     return {
       when: whenLabel(r.when), group: r.group, mode: r.mode, profile: r.mode,
-      tpCat: state.tpCat, lexi: r.lexi || null, warnings: state.warnings || [],
+      tpCat: r.group === 1 ? 2 : state.tpCat, lexi: r.lexi || null, warnings: state.warnings || [],
       selected: state.selected,
       paths: r.paths.map((rt) => ({
         cost: rt.path.cost, costAll: rt.m.T + rt.m.P, T: rt.m.T, P: rt.m.P, dist: rt.m.dist,
